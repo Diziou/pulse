@@ -1,0 +1,73 @@
+name: Build Pulse with tab home folder
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master, tab-home]
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up x64 MSVC developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Check generated files
+        shell: pwsh
+        run: |
+          python tools/l10n/gen_strings.py --check
+          python tools/actions/check_actions.py
+
+      - name: Configure CMake
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `
+            -DPULSE_WITH_SELFTEST=OFF `
+            -DPULSE_WITH_TEST_HOOKS=OFF `
+            -DPULSE_WITH_LUMATEXT=ON `
+            -DLUMATEXT_SOURCE_DIR=
+
+      - name: Build production package
+        shell: pwsh
+        run: cmake --build build --target pulse_package --parallel 4
+
+      - name: Build targeted tests
+        shell: pwsh
+        run: cmake --build build --target pulse_app_controllers_test --parallel 4
+
+      - name: Run targeted tests
+        shell: pwsh
+        run: |
+          .\build\pulse_app_controllers_test.exe --tab-home
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\build\pulse_app_controllers_test.exe --doubleclick-prefs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Stage portable payload
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path payload | Out-Null
+          Get-ChildItem -Path build -File -Filter *.exe | Copy-Item -Destination payload
+          Get-ChildItem -Path build -File -Filter *.dll | Copy-Item -Destination payload
+          Copy-Item LICENSE payload
+          if (-not (Test-Path payload\pulse.exe)) { throw 'pulse.exe was not produced' }
+          Compress-Archive -Path payload\* -DestinationPath pulse-tab-home-win11-x64.zip -Force
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pulse-tab-home-win11-x64
+          path: pulse-tab-home-win11-x64.zip
+          if-no-files-found: error
