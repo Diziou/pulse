@@ -22,6 +22,23 @@ jobs:
         with:
           python-version: '3.11'
 
+      - name: Apply tab-home patch
+        shell: pwsh
+        run: |
+          $patch = Get-ChildItem -Path . -Recurse -File -Filter 'pulse-home-tab.patch' |
+              Select-Object -First 1
+          if (-not $patch) { throw 'pulse-home-tab.patch not found in the repository' }
+          $already = Select-String -Path 'src/app/app_model.h' -Pattern 'home_path' -Quiet
+          if ($already) {
+            Write-Output 'Tab-home patch is already present; skipping apply.'
+          } else {
+            git apply --binary --ignore-whitespace $patch.FullName
+            if ($LASTEXITCODE -ne 0) { throw 'git apply failed; check the uploaded patch file' }
+          }
+          if (-not (Select-String -Path 'src/app/app_model.h' -Pattern 'home_path' -Quiet)) {
+            throw 'Tab-home patch marker is missing after apply'
+          }
+
       - name: Check generated files
         shell: pwsh
         run: |
